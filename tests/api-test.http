@@ -1,0 +1,22 @@
+### 서버 상태 확인
+GET http://localhost:3000/api/health
+
+### 재고 업데이트 (아두이노 테스트)
+POST http://localhost:3000/api/inventory/update
+Content-Type: application/json
+
+{
+  "location": "MeitBuilding_1F",
+  "item": "sanitary_pad",
+  "distance_cm": 3.5,
+  "full_height_cm": 20.0,
+  "pad_thickness_cm": 0.5,
+  "weight_g": 185.0,
+  "pad_weight_g": 12.5
+}
+
+### 전체 재고 조회
+GET http://localhost:3000/api/inventory
+
+### 특정 재고 조회
+GET http://localhost:3000/api/inventory/MeitBuilding_1F/sanitary_pad
