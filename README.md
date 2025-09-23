@@ -4,9 +4,9 @@ IoT 센서를 활용한 실시간 생리대 재고 관리 시스템입니다. �
 
 ## 주요 기능
 
-- **실시간 재고 추적**: 초음파 거리 센서와 무게 센서를 통한 정확한 재고 계산
+- **실시간 재고 추적**:거리 센서와 무게 센서를 통한 정확한 재고 계산
 - **이중 센서 검증**: 거리 기반 계산과 무게 기반 계산의 교차 검증
-- **자동 상태 분류**: normal, low, empty 상태 자동 분류
+- **자동 상태 분류**: enough, normal, low, empty 상태 자동 분류
 - **클라우드 저장**: MongoDB Atlas를 통한 안정적인 데이터 저장
 - **REST API**: 센서 데이터 수신 및 관리자 조회 기능
 
@@ -15,7 +15,7 @@ IoT 센서를 활용한 실시간 생리대 재고 관리 시스템입니다. �
 - **Backend**: Node.js + Express
 - **Database**: MongoDB Atlas
 - **IoT**: Arduino/ESP32 호환
-- **API**: RESTful API
+- **API**: REST API
 
 ## API 엔드포인트
 
