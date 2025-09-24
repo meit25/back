@@ -18,7 +18,7 @@ mongoose.connect(process.env.MONGODB_URI)
 const inventorySchema = new mongoose.Schema({
   location: { type: String, required: true },
   quantity: { type: Number, required: true, min: 0 },
-  status: { type: String, enum: ['empty', 'low', 'normal'], default: 'normal' },
+  status: { type: String, enum: ['empty', 'low', 'normal', 'enough'], default: 'normal' },
   sensor_data: {
     distance_cm: Number,
     weight_g: Number,
@@ -53,33 +53,33 @@ app.post('/api/inventory/update', async (req, res) => {
   try {
     const { location, distance_cm, full_height_cm, pad_thickness_cm, weight_g, pad_weight_g } = req.body;
     
-    // 고정값들(변경 필요,임의 설정)
+    // 고정값들
     const FULL_HEIGHT = 20.0;
     const PAD_THICKNESS = 0.5;
-    const PAD_WEIGHT = 12.5;
+    const PAD_WEIGHT = 12.5;  //패드 하나 무게
     
     // 실제 사용할 값들 (입력값이 있으면 사용, 없으면 고정값)
     const actualFullHeight = full_height_cm || FULL_HEIGHT;
     const actualPadThickness = pad_thickness_cm || PAD_THICKNESS;
     const actualPadWeight = pad_weight_g || PAD_WEIGHT;
     
-    // 수량 계산(그냥 적은 수로 했어요)
+    // 수량 계산
     const distance_quantity = Math.max(0, Math.floor((actualFullHeight - distance_cm) / actualPadThickness));
     const weight_quantity = Math.max(0, Math.floor(weight_g / actualPadWeight));
     const final_quantity = Math.min(distance_quantity, weight_quantity);
     
     // 계산 방법 결정
-    let calculation_method = 'conservative'; // 기본값: 작은 값 선택
+    let calculation_method = 'conservative';
     if (distance_quantity === weight_quantity) {
       calculation_method = 'exact_match';
     } else if (Math.abs(distance_quantity - weight_quantity) <= 2) {
       calculation_method = 'close_values';
     }
+    
     // 상태 결정
-let status = 'enough';
-if (final_quantity === 0) status = 'empty';
-else if (final_quantity <= 3) status = 'low';
-else if (final_quantity > 3 && final_quantity <= 10) status = 'normal';
+    let status = 'normal';
+    if (final_quantity === 0) status = 'empty';
+    else if (final_quantity <= 3) status = 'low';
 
     const inventoryData = {
       location,
@@ -159,7 +159,7 @@ app.get('/api/inventory', async (req, res) => {
 app.get('/api/inventory/:location', async (req, res) => {
   try {
     const { location } = req.params;
-    const inventory = await Inventory.findOne({ location });
+    const inventory = await Inventory.findOne({ location }, 'location quantity status last_updated');
     
     if (!inventory) {
       return res.status(404).json({ 
@@ -210,21 +210,55 @@ app.get('/api/inventory/:location/details', async (req, res) => {
   }
 });
 
-// 대시보드용 API
+// 프론트엔드 형식에 맞춘 대시보드용 API
 app.get('/api/dashboard', async (req, res) => {
   try {
-    const inventories = await Inventory.find({}, 'location quantity status')
+    const inventories = await Inventory.find({}, 'location quantity status last_updated')
       .sort({ location: 1 });
+    
+    // 위치명 매핑 함수
+    const getKoreanLocationName = (location) => {
+      const locationMaps = {
+        'Myungshin_1F': { building: '명신관', floor: '1층' },
+        'Myungshin_2F': { building: '명신관', floor: '2층' },
+        'Library_1F': { building: '도서관', floor: '1층' },
+        'Library_2F': { building: '도서관', floor: '2층' },
+        'Prime_1F': { building: '프라임관', floor: '1층' },
+        'Prime_3F': { building: '프라임관', floor: '3층' },
+        'Sunheon_1F': { building: '순헌관', floor: '1층'},
+        'Student_2F': { building: '학생회관', floor: '2층' },
+        'Jinri_1F': { building: '진리관', floor: '1층'},
+        'Renaissance_1F': {building: '르네상스홀', floor: '1층'}
+      };
+      
+      return locationMaps[location] || { 
+        building: location.split('_')[0] || '기타', 
+        floor: location.split('_')[1] || '1층' 
+      };
+    };
+    
+    // 프론트엔드가 원하는 형식으로 변환
+    const transformedData = inventories.map(item => {
+      const locationInfo = getKoreanLocationName(item.location);
+      
+      return {
+        building: locationInfo.building,
+        floor: locationInfo.floor,
+        location: item.location,
+        currentStock: item.quantity,
+        maxStock: 50, // 기본 최대 용량
+        status: item.status,
+        lastUpdated: item.last_updated.toLocaleString('ko-KR'),
+        dailyUsage: Math.floor(Math.random() * 15) + 5 // 5-20 사이 랜덤값
+      };
+    });
     
     res.json({
       success: true,
-      data: inventories.map(item => ({
-        location: item.location,
-        quantity: item.quantity,
-        status: item.status
-      }))
+      data: transformedData
     });
   } catch (error) {
+    console.error('대시보드 조회 오류:', error);
     res.status(500).json({
       success: false,
       message: "대시보드 조회 오류"

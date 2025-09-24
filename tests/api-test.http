@@ -1,22 +1,145 @@
 ### 서버 상태 확인
 GET http://localhost:3000/api/health
 
-### 재고 업데이트 (아두이노 테스트)
+###
+
+### 재고 업데이트 (아두이노 테스트) - 명신관 1층
 POST http://localhost:3000/api/inventory/update
 Content-Type: application/json
 
 {
   "location": "Myungshin_1F",
-  "item": "pad",
-  "distance_cm": 10.5,
-  "full_height_cm": 20.0,
-  "pad_thickness_cm": 0.5,
-  "weight_g": 155.0,
-  "pad_weight_g": 12.5
+  "distance_cm": 1.5,
+  "weight_g": 305.0
 }
 
-### 전체 재고 조회
+### 재고 업데이트 (아두이노 테스트) - 명신관 2층
+POST http://localhost:3000/api/inventory/update
+Content-Type: application/json
+
+{
+  "location": "Myungshin_2F",
+  "distance_cm": 19.5,
+  "weight_g": 13.0
+}
+
+###
+
+### 재고 업데이트 - 도서관 1층 (정상 상태)
+POST http://localhost:3000/api/inventory/update
+Content-Type: application/json
+
+{
+  "location": "Library_1F",
+  "distance_cm": 3.5,
+  "weight_g": 200.0
+}
+
+###
+
+### 재고 업데이트 - 도서관 2층 (부족 상태)
+POST http://localhost:3000/api/inventory/update
+Content-Type: application/json
+
+{
+  "location": "Library_2F",
+  "distance_cm": 18.0,
+  "weight_g": 35.0
+}
+
+###
+
+### 재고 업데이트 - 프라임관 1층 (비어있는 상태)
+POST http://localhost:3000/api/inventory/update
+Content-Type: application/json
+
+{
+  "location": "Prime_1F",
+  "distance_cm": 20.0,
+  "weight_g": 0.0
+}
+
+### 재고 업데이트 - 프라임관 3층 (normal)
+POST http://localhost:3000/api/inventory/update
+Content-Type: application/json
+
+{
+  "location": "Prime_3F",
+  "distance_cm": 15.0,
+  "weight_g": 100.0
+}
+
+###
+
+### 재고 업데이트 - 순헌관 1층 (충분한 상태)
+POST http://localhost:3000/api/inventory/update
+Content-Type: application/json
+
+{
+  "location": "Sunheon_1F",
+  "distance_cm": 2.0,
+  "weight_g": 250.0
+}
+
+###
+
+### 재고 업데이트 - 학생회관 2층 (충분한 상태)
+POST http://localhost:3000/api/inventory/update
+Content-Type: application/json
+
+{
+  "location": "Student_2F",
+  "distance_cm": 2.0,
+  "weight_g": 350.0
+}
+
+###
+
+### 재고 업데이트 - 진리관 1층 (empty)
+POST http://localhost:3000/api/inventory/update
+Content-Type: application/json
+
+{
+  "location": "Jinri_1F",
+  "distance_cm": 19.5,
+  "weight_g": 10.0
+}
+
+###
+
+### 재고 업데이트 - 르네상스 1층 (충분한 상태)
+POST http://localhost:3000/api/inventory/update
+Content-Type: application/json
+
+{
+  "location": "Renaissance_1F",
+  "distance_cm": 5.0,
+  "weight_g": 320.0
+}
+
+###
+
+### 전체 재고 조회용`
 GET http://localhost:3000/api/inventory
 
-### 특정 재고 조회
-GET http://localhost:3000/api/inventory/MeitBuilding_1F/sanitary_pad
+###
+
+### 대시보드용 데이터 조회 (프론트엔드용)
+GET http://localhost:3000/api/dashboard
+
+###
+
+### 특정 재고 조회 - 명신관
+GET http://localhost:3000/api/inventory/Myungshin_1F
+
+###
+
+### 특정 재고 조회 - 도서관
+GET http://localhost:3000/api/inventory/Library_1F
+
+###
+
+### 상세 센서 데이터 조회 (디버깅용)
+GET http://localhost:3000/api/inventory/Myungshin_1F/details
+
+###
