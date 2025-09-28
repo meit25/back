@@ -6,7 +6,11 @@ const mongoose = require('mongoose');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use(cors());
+app.use(cors({
+  origin: ['http://localhost:3001', 'http://localhost:3000'],
+  methods: ['GET', 'POST', 'PUT', 'DELETE'],
+  allowedHeaders: ['Content-Type', 'Authorization']
+}));
 app.use(express.json());
 
 // MongoDB 연결
@@ -14,18 +18,12 @@ mongoose.connect(process.env.MONGODB_URI)
   .then(() => console.log('MongoDB 연결 성공'))
   .catch(err => console.error('MongoDB 연결 실패:', err));
 
-// Inventory 모델 (센서 데이터 포함)
+// Inventory 모델 - quantity와 stock 둘 다 지원
 const inventorySchema = new mongoose.Schema({
   location: { type: String, required: true },
-  quantity: { type: Number, required: true, min: 0 },
-  status: { type: String, enum: ['empty', 'low', 'normal', 'enough'], default: 'normal' },
-  sensor_data: {
-    distance_cm: Number,
-    weight_g: Number,
-    distance_quantity: Number,
-    weight_quantity: Number,
-    calculation_method: String
-  },
+  stock: { type: Number, min: 0 },        // 새로운 필드
+  quantity: { type: Number, min: 0 },     // 기존 필드 (임시 지원)
+  status: { type: String, enum: ['empty', 'low', 'normal'], default: 'normal' },
   last_updated: { type: Date, default: Date.now }
 });
 
@@ -33,11 +31,23 @@ inventorySchema.index({ location: 1 }, { unique: true });
 
 const Inventory = mongoose.model('Inventory', inventorySchema);
 
+// 상태 계산 함수
+function getStatus(stockValue) {
+  if (stockValue === 0) return 'empty';
+  if (stockValue <= 3) return 'low';
+  return 'normal';
+}
+
+// 실제 재고량 가져오기 (stock 우선, 없으면 quantity)
+function getActualStock(item) {
+  return item.stock !== undefined ? item.stock : (item.quantity || 0);
+}
+
 app.get('/', (req, res) => {
   res.json({
     success: true,
     message: "Meit IoT 재고 관리 서버 (MongoDB)",
-    version: "1.0.0"
+    version: "2.0.0"
   });
 });
 
@@ -49,68 +59,62 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+// Flask 서버로부터 데이터 받는 API
 app.post('/api/inventory/update', async (req, res) => {
   try {
-    const { location, distance_cm, full_height_cm, pad_thickness_cm, weight_g, pad_weight_g } = req.body;
+    const { location, stock } = req.body;
     
-    // 고정값들
-    const FULL_HEIGHT = 20.0;
-    const PAD_THICKNESS = 0.5;
-    const PAD_WEIGHT = 12.5;  //패드 하나 무게
+    console.log('받은 데이터:', { location, stock });
     
-    // 실제 사용할 값들 (입력값이 있으면 사용, 없으면 고정값)
-    const actualFullHeight = full_height_cm || FULL_HEIGHT;
-    const actualPadThickness = pad_thickness_cm || PAD_THICKNESS;
-    const actualPadWeight = pad_weight_g || PAD_WEIGHT;
-    
-    // 수량 계산
-    const distance_quantity = Math.max(0, Math.floor((actualFullHeight - distance_cm) / actualPadThickness));
-    const weight_quantity = Math.max(0, Math.floor(weight_g / actualPadWeight));
-    const final_quantity = Math.min(distance_quantity, weight_quantity);
-    
-    // 계산 방법 결정
-    let calculation_method = 'conservative';
-    if (distance_quantity === weight_quantity) {
-      calculation_method = 'exact_match';
-    } else if (Math.abs(distance_quantity - weight_quantity) <= 2) {
-      calculation_method = 'close_values';
+    // 입력 검증
+    if (!location || stock === undefined) {
+      return res.status(400).json({
+        success: false,
+        message: "location과 stock이 필요합니다"
+      });
     }
-    
-    // 상태 결정
-    let status = 'normal';
-    if (final_quantity === 0) status = 'empty';
-    else if (final_quantity <= 3) status = 'low';
 
+    const stockValue = parseInt(stock);
+    const status = getStatus(stockValue);
+    
+    // 기존 데이터 있는지 확인하고 업데이트
+    const existingItem = await Inventory.findOne({ location });
+    
     const inventoryData = {
       location,
-      quantity: final_quantity,
+      stock: stockValue,
       status,
-      sensor_data: {
-        distance_cm,
-        weight_g,
-        distance_quantity,
-        weight_quantity,
-        calculation_method
-      },
       last_updated: new Date()
     };
+    
+    // quantity 필드가 있다면 제거하고 stock으로 통일
+    if (existingItem && existingItem.quantity !== undefined) {
+      await Inventory.findOneAndUpdate(
+        { location },
+        { 
+          $set: inventoryData,
+          $unset: { quantity: "" }  // quantity 필드 제거
+        },
+        { upsert: true, new: true }
+      );
+    } else {
+      await Inventory.findOneAndUpdate(
+        { location },
+        inventoryData,
+        { upsert: true, new: true }
+      );
+    }
 
-    const inventory = await Inventory.findOneAndUpdate(
-      { location },
-      inventoryData,
-      { upsert: true, new: true }
-    );
-
-    console.log(`재고 업데이트: ${location} = ${final_quantity}개 (${status}) [거리:${distance_quantity}, 무게:${weight_quantity}]`);
+    console.log(`재고 업데이트: ${location} = ${stockValue}개 (${status})`);
     
     res.json({
       success: true,
       message: "재고 업데이트 완료",
       data: {
-        location: inventory.location,
-        quantity: inventory.quantity,
-        status: inventory.status,
-        last_updated: inventory.last_updated.toLocaleString('ko-KR')
+        location,
+        stock: stockValue,
+        status,
+        last_updated: new Date().toISOString()
       }
     });
 
@@ -124,31 +128,33 @@ app.post('/api/inventory/update', async (req, res) => {
   }
 });
 
+// 전체 재고 조회 API - location, stock, status, last_updated만 반환
 app.get('/api/inventory', async (req, res) => {
   try {
-    const inventories = await Inventory.find({}, 'location quantity status last_updated')
+    const inventories = await Inventory.find({})
       .sort({ last_updated: -1 });
     
-    const cleanData = inventories.map(item => ({
+    console.log('DB에서 가져온 데이터:', inventories.map(item => ({
       location: item.location,
+      stock: item.stock,
       quantity: item.quantity,
-      status: item.status,
-      last_updated: item.last_updated.toLocaleString('ko-KR')
-    }));
-
-    const stats = {
-      total_locations: inventories.length,
-      empty: inventories.filter(item => item.status === 'empty').length,
-      low: inventories.filter(item => item.status === 'low').length,
-      normal: inventories.filter(item => item.status === 'normal').length
-    };
-
-    res.json({
-      success: true,
-      data: cleanData,
-      statistics: stats
+      status: item.status
+    })));
+    
+    const cleanData = inventories.map(item => {
+      const actualStock = getActualStock(item);
+      return {
+        location: item.location,
+        stock: actualStock,
+        status: item.status,
+        last_updated: item.last_updated
+      };
     });
+
+    console.log('클라이언트로 보내는 데이터:', cleanData);
+    res.json(cleanData);
   } catch (error) {
+    console.error('재고 조회 오류:', error);
     res.status(500).json({
       success: false,
       message: "조회 오류"
@@ -156,10 +162,40 @@ app.get('/api/inventory', async (req, res) => {
   }
 });
 
+// 대시보드용 API - location, stock, status만 반환
+app.get('/api/dashboard', async (req, res) => {
+  try {
+    const inventories = await Inventory.find({})
+      .sort({ location: 1 });
+    
+    const cleanData = inventories.map(item => {
+      const actualStock = getActualStock(item);
+      return {
+        location: item.location,
+        stock: actualStock,
+        status: item.status
+      };
+    });
+    
+    console.log('대시보드 데이터:', cleanData);
+    res.json({
+      success: true,
+      data: cleanData
+    });
+  } catch (error) {
+    console.error('대시보드 조회 오류:', error);
+    res.status(500).json({
+      success: false,
+      message: "대시보드 조회 오류"
+    });
+  }
+});
+
+// 특정 위치 재고 조회
 app.get('/api/inventory/:location', async (req, res) => {
   try {
     const { location } = req.params;
-    const inventory = await Inventory.findOne({ location }, 'location quantity status last_updated');
+    const inventory = await Inventory.findOne({ location });
     
     if (!inventory) {
       return res.status(404).json({ 
@@ -168,13 +204,15 @@ app.get('/api/inventory/:location', async (req, res) => {
       });
     }
     
+    const actualStock = getActualStock(inventory);
+    
     res.json({ 
       success: true, 
       data: {
         location: inventory.location,
-        quantity: inventory.quantity,
+        stock: actualStock,
         status: inventory.status,
-        last_updated: inventory.last_updated.toLocaleString('ko-KR')
+        last_updated: inventory.last_updated
       }
     });
   } catch (error) {
@@ -185,7 +223,7 @@ app.get('/api/inventory/:location', async (req, res) => {
   }
 });
 
-// 센서 데이터 포함된 상세 조회 (디버깅/분석용)
+// 상세 정보 조회 (디버깅용)
 app.get('/api/inventory/:location/details', async (req, res) => {
   try {
     const { location } = req.params;
@@ -210,64 +248,37 @@ app.get('/api/inventory/:location/details', async (req, res) => {
   }
 });
 
-// 프론트엔드 형식에 맞춘 대시보드용 API
-app.get('/api/dashboard', async (req, res) => {
+// DB 마이그레이션 API (quantity -> stock 변환)
+app.post('/api/admin/migrate', async (req, res) => {
   try {
-    const inventories = await Inventory.find({}, 'location quantity status last_updated')
-      .sort({ location: 1 });
-    
-    // 위치명 매핑 함수
-    const getKoreanLocationName = (location) => {
-      const locationMaps = {
-        'Myungshin_1F': { building: '명신관', floor: '1층' },
-        'Myungshin_2F': { building: '명신관', floor: '2층' },
-        'Library_1F': { building: '도서관', floor: '1층' },
-        'Library_2F': { building: '도서관', floor: '2층' },
-        'Prime_1F': { building: '프라임관', floor: '1층' },
-        'Prime_3F': { building: '프라임관', floor: '3층' },
-        'Sunheon_1F': { building: '순헌관', floor: '1층'},
-        'Student_2F': { building: '학생회관', floor: '2층' },
-        'Jinri_1F': { building: '진리관', floor: '1층'},
-        'Renaissance_1F': {building: '르네상스홀', floor: '1층'}
-      };
-      
-      return locationMaps[location] || { 
-        building: location.split('_')[0] || '기타', 
-        floor: location.split('_')[1] || '1층' 
-      };
-    };
-    
-    // 프론트엔드가 원하는 형식으로 변환
-    const transformedData = inventories.map(item => {
-      const locationInfo = getKoreanLocationName(item.location);
-      
-      return {
-        building: locationInfo.building,
-        floor: locationInfo.floor,
-        location: item.location,
-        currentStock: item.quantity,
-        maxStock: 50, // 기본 최대 용량
-        status: item.status,
-        lastUpdated: item.last_updated.toLocaleString('ko-KR'),
-        dailyUsage: Math.floor(Math.random() * 15) + 5 // 5-20 사이 랜덤값
-      };
-    });
+    const result = await Inventory.updateMany(
+      { quantity: { $exists: true }, stock: { $exists: false } },
+      [
+        { $addFields: { stock: "$quantity" } },
+        { $unset: "quantity" }
+      ]
+    );
     
     res.json({
       success: true,
-      data: transformedData
+      message: "마이그레이션 완료",
+      modifiedCount: result.modifiedCount
     });
   } catch (error) {
-    console.error('대시보드 조회 오류:', error);
     res.status(500).json({
       success: false,
-      message: "대시보드 조회 오류"
+      message: "마이그레이션 실패",
+      error: error.message
     });
   }
 });
 
 app.listen(PORT, () => {
-  console.log(`Meit 서버 실행: http://localhost:${PORT}`);
+  console.log(`=== Meit IoT 재고 관리 서버 실행 ===`);
+  console.log(`포트: ${PORT}`);
   console.log(`재고 API: http://localhost:${PORT}/api/inventory`);
+  console.log(`재고 업데이트: http://localhost:${PORT}/api/inventory/update`);
   console.log(`대시보드: http://localhost:${PORT}/api/dashboard`);
+  console.log(`마이그레이션: POST http://localhost:${PORT}/api/admin/migrate`);
+  console.log(`=====================================`);
 });
